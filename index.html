@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GENAE - 娃娃世界地圖 (終極版)</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;700&display=swap');
+        :root { --mist-blue: #94a7ae; --pale-beige: #f5f2ed; }
+        body { font-family: 'Noto Sans TC', sans-serif; background-color: var(--pale-beige); color: #5a5a5a; overflow-x: hidden; }
+        .mist-btn { background-color: var(--mist-blue); color: white; transition: all 0.3s; }
+        .mist-btn:hover { background-color: #7a8d94; transform: translateY(-2px); }
+        .mist-btn:disabled { background-color: #ccc; }
+
+        /* 逼真地圖樣式 */
+        #fantasy-map { 
+            background: linear-gradient(rgba(255,255,255,0.2), rgba(255,255,255,0.2)), url('https://images.unsplash.com/photo-1519810755548-39cd217da494?auto=format&fit=crop&q=80&w=2000');
+            background-size: cover; background-position: center; border-radius: 50px; border: 12px solid white;
+            position: relative; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,0.05);
+        }
+        
+        .map-pin { 
+            position: absolute; width: 45px; height: 45px; background: white; border-radius: 50% 50% 50% 0;
+            transform: rotate(-45deg); border: 3px solid var(--mist-blue); cursor: pointer;
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); display: flex; align-items: center; justify-content: center;
+        }
+        .map-pin:hover { transform: rotate(-45deg) scale(1.2) translateY(-10px); z-index: 50; }
+        .map-pin img { width: 32px; height: 32px; object-fit: cover; border-radius: 50%; transform: rotate(45deg); }
+        
+        .glass-panel { background: rgba(255, 255, 255, 0.7); backdrop-filter: blur(15px); border: 1px solid rgba(255,255,255,0.4); }
+        .custom-scroll::-webkit-scrollbar { height: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: var(--mist-blue); border-radius: 10px; }
+    </style>
+</head>
+<body class="pb-20">
+
+    <div id="app" v-cloak>
+        <header class="p-8 max-w-7xl mx-auto flex justify-between items-center">
+            <h1 class="text-3xl font-bold tracking-[0.4em] text-[#7a8d94]">GENAE WORLD</h1>
+            <div class="flex items-center gap-3 glass-panel px-4 py-2 rounded-full text-[10px] font-bold text-gray-400">
+                <span :class="connected ? 'bg-green-400' : 'bg-red-400'" class="w-2 h-2 rounded-full animate-pulse"></span>
+                {{ connected ? '雲端連線中' : '中斷連線' }}
+            </div>
+        </header>
+
+        <main class="max-w-7xl mx-auto p-6 grid grid-cols-1 lg:grid-cols-4 gap-8">
+            
+            <div class="lg:col-span-3 space-y-8">
+                <section id="fantasy-map" class="h-[550px] shadow-2xl relative">
+                    <div v-for="doll in dolls" :key="doll.id" 
+                         class="map-pin shadow-lg" 
+                         :style="getPinStyle(doll.region)"
+                         @click="focusDoll(doll)">
+                        <img :src="doll.image_url || 'https://via.placeholder.com/100?text=🧸'" alt="">
+                    </div>
+                    
+                    <div class="absolute bottom-6 left-6 glass-panel p-4 rounded-3xl">
+                        <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">目前世界人口</p>
+                        <h3 class="text-2xl font-bold text-[#7a8d94]">{{ dolls.length }} <span class="text-sm font-light">位成員</span></h3>
+                    </div>
+                </section>
+
+                <section>
+                    <div class="flex justify-between items-end mb-6">
+                        <h2 class="text-xl font-bold text-gray-700">🧸 居民名冊</h2>
+                        <p class="text-xs text-gray-400 italic">點擊小卡可查看詳細資料</p>
+                    </div>
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-6">
+                        <div v-for="doll in dolls" :key="doll.id" @click="focusDoll(doll)"
+                             class="bg-white p-4 rounded-[32px] border border-white shadow-sm hover:shadow-xl transition-all cursor-pointer group">
+                            <div class="h-32 w-full bg-gray-50 rounded-2xl mb-4 overflow-hidden">
+                                <img :src="doll.image_url" class="w-full h-full object-cover group-hover:scale-110 transition-transform" v-if="doll.image_url">
+                                <div class="w-full h-full flex items-center justify-center text-3xl v-else">🧸</div>
+                            </div>
+                            <h4 class="font-bold text-gray-700 text-sm truncate">{{ doll.name }}</h4>
+                            <p class="text-[9px] text-gray-400 uppercase tracking-widest mt-1">Owner: {{ doll.owner }}</p>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <div class="space-y-6">
+                <div class="bg-white p-6 rounded-[40px] shadow-sm border border-white">
+                    <h3 class="font-bold text-gray-700 mb-4 flex items-center gap-2">📊 區域繁榮度</h3>
+                    <canvas id="regionChart"></canvas>
+                </div>
+
+                <div class="bg-white p-6 rounded-[40px] shadow-sm border border-white">
+                    <h3 class="font-bold text-gray-700 mb-4">✨ 世界管理</h3>
+                    <button @click="showForm = true" class="w-full py-4 mist-btn rounded-2xl font-bold shadow-lg shadow-blue-100 flex items-center justify-center gap-2">
+                        <span>+</span> 加入我的娃娃
+                    </button>
+                    <p class="text-[10px] text-gray-400 mt-4 text-center">讓你的娃娃在雲端地圖上永恆留存</p>
+                </div>
+            </div>
+        </main>
+
+        <div v-if="showForm" class="fixed inset-0 bg-stone-900/40 backdrop-blur-md z-[100] flex items-center justify-center p-6">
+            <div class="bg-white w-full max-w-md rounded-[40px] p-8 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto custom-scroll">
+                <div class="text-center">
+                    <h3 class="text-xl font-bold text-gray-700">登記新居民</h3>
+                    <p class="text-xs text-[#94a7ae] mt-1 font-bold italic">* 必填欄位，照片會上傳至雲端</p>
+                </div>
+
+                <div class="space-y-4">
+                    <div class="relative group">
+                        <label class="block w-full h-40 border-2 border-dashed border-gray-200 rounded-3xl cursor-pointer hover:border-[#94a7ae] overflow-hidden transition-all bg-gray-50">
+                            <input type="file" @change="handleFileChange" accept="image/*" class="hidden">
+                            <img v-if="previewUrl" :src="previewUrl" class="w-full h-full object-cover">
+                            <div v-else class="flex flex-col items-center justify-center h-full text-gray-400">
+                                <span class="text-2xl mb-2">📸</span>
+                                <span class="text-[10px] font-bold uppercase tracking-widest">點擊上傳娃娃照片</span>
+                            </div>
+                        </label>
+                    </div>
+
+                    <input v-model="form.owner" type="text" placeholder="主人名字" class="w-full p-4 bg-gray-50 rounded-2xl outline-none border focus:border-[#94a7ae]">
+                    <input v-model="form.name" type="text" placeholder="娃娃名字" class="w-full p-4 bg-gray-50 rounded-2xl outline-none border focus:border-[#94a7ae]">
+                    
+                    <select v-model="form.region" class="w-full p-4 bg-gray-50 rounded-2xl outline-none border focus:border-[#94a7ae] text-gray-500">
+                        <option value="" disabled>選擇居住區域</option>
+                        <option v-for="r in regions" :value="r.name">{{ r.emoji }} {{ r.name }}</option>
+                    </select>
+
+                    <select v-model="form.facility" class="w-full p-4 bg-gray-50 rounded-2xl outline-none border focus:border-[#94a7ae] text-gray-500">
+                        <option value="" disabled>選擇建設設施</option>
+                        <option value="甜點屋">🍰 甜點屋</option>
+                        <option value="噴水池">⛲ 噴水池</option>
+                        <option value="旋轉木馬">🎠 旋轉木馬</option>
+                        <option value="小花園">🌻 小花園</option>
+                    </select>
+                </div>
+
+                <div class="flex flex-col gap-2 pt-4">
+                    <button @click="submitDoll" :disabled="uploading" class="w-full p-4 mist-btn rounded-2xl font-bold shadow-lg shadow-blue-100 flex items-center justify-center gap-2">
+                        <span v-if="uploading" class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+                        {{ uploading ? '正在傳送到雲端...' : '確認入駐世界' }}
+                    </button>
+                    <button @click="showForm = false" class="text-xs text-gray-400 py-2">先不新增</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { createApp, ref, onMounted, reactive, watch } = Vue;
+
+        const SUPABASE_URL = 'https://dwrndrndofebackxiohe.supabase.co';
+        const SUPABASE_KEY = 'sb_publishable_brT9Ud0jFKNLqobVSA5IhA_jyecNGvX';
+        const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+        createApp({
+            setup() {
+                const dolls = ref([]);
+                const connected = ref(false);
+                const showForm = ref(false);
+                const uploading = ref(false);
+                const previewUrl = ref(null);
+                const selectedFile = ref(null);
+                
+                const regions = [
+                    { name: '雲朵鎮', emoji: '☁️', x: 25, y: 30 },
+                    { name: '星空森林', emoji: '🌲', x: 70, y: 20 },
+                    { name: '馬卡龍沙漠', emoji: '🍩', x: 80, y: 65 },
+                    { name: '果凍海洋', emoji: '🌊', x: 15, y: 75 },
+                    { name: '櫻花溫泉', emoji: '🌸', x: 45, y: 50 },
+                    { name: '彩虹噴泉', emoji: '🌈', x: 50, y: 85 }
+                ];
+
+                const form = reactive({ owner: '', name: '', region: '', facility: '' });
+                let chart = null;
+
+                const fetchDolls = async () => {
+                    const { data, error } = await _supabase.from('dolls').select('*').order('created_at', { ascending: false });
+                    if (!error) {
+                        dolls.value = data;
+                        connected.value = true;
+                        updateChart();
+                    }
+                };
+
+                const handleFileChange = (e) => {
+                    const file = e.target.files[0];
+                    if (file) {
+                        selectedFile.value = file;
+                        previewUrl.value = URL.createObjectURL(file);
+                    }
+                };
+
+                const submitDoll = async () => {
+                    if (!form.owner || !form.name || !form.region || !selectedFile.value) {
+                        return alert('每一欄都要填寫，也要記得選照片喔！');
+                    }
+
+                    uploading.value = true;
+                    try {
+                        // 1. 上傳圖片到 Storage
+                        const fileExt = selectedFile.value.name.split('.').pop();
+                        const fileName = `${Math.random()}.${fileExt}`;
+                        const filePath = `dolls/${fileName}`;
+
+                        const { error: uploadError } = await _supabase.storage
+                            .from('doll-images')
+                            .upload(filePath, selectedFile.value);
+
+                        if (uploadError) throw uploadError;
+
+                        // 2. 獲取圖片公開網址
+                        const { data: { publicUrl } } = _supabase.storage
+                            .from('doll-images')
+                            .getPublicUrl(filePath);
+
+                        // 3. 寫入資料庫
+                        const { error: dbError } = await _supabase.from('dolls').insert([{
+                            ...form,
+                            image_url: publicUrl
+                        }]);
+
+                        if (dbError) throw dbError;
+
+                        alert('歡迎入駐！你的娃娃已經在地圖上了 🧸');
+                        showForm.value = false;
+                        resetForm();
+                        fetchDolls();
+                    } catch (err) {
+                        alert('哎呀！出錯了：' + err.message);
+                    } finally {
+                        uploading.value = false;
+                    }
+                };
+
+                const resetForm = () => {
+                    Object.assign(form, { owner: '', name: '', region: '', facility: '' });
+                    previewUrl.value = null;
+                    selectedFile.value = null;
+                };
+
+                const updateChart = () => {
+                    if (!chart) {
+                        const ctx = document.getElementById('regionChart').getContext('2d');
+                        chart = new Chart(ctx, {
+                            type: 'doughnut',
+                            data: {
+                                labels: regions.map(r => r.name),
+                                datasets: [{
+                                    data: regions.map(r => dolls.value.filter(d => d.region === r.name).length),
+                                    backgroundColor: ['#d1dce0', '#b8c6cb', '#a4b3b9', '#f2efea', '#e8e3da', '#cfc9bc'],
+                                    borderWidth: 0
+                                }]
+                            },
+                            options: { plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } } } }
+                        });
+                    } else {
+                        chart.data.datasets[0].data = regions.map(r => dolls.value.filter(d => d.region === r.name).length);
+                        chart.update();
+                    }
+                };
+
+                const getPinStyle = (regionName) => {
+                    const reg = regions.find(r => r.name === regionName) || { x: 50, y: 50 };
+                    // 加入一點點隨機位移，避免重疊
+                    const randomX = (Math.random() - 0.5) * 5;
+                    const randomY = (Math.random() - 0.5) * 5;
+                    return { left: `${reg.x + randomX}%`, top: `${reg.y + randomY}%` };
+                };
+
+                const focusDoll = (doll) => {
+                    const el = document.getElementById(`doll-${doll.id}`);
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    // 加點點擊效果
+                    alert(`這裡是【${doll.region}】\n這是 ${doll.owner} 的娃娃：${doll.name}！\n祂負責建設：${doll.facility}`);
+                };
+
+                onMounted(fetchDolls);
+
+                return { 
+                    dolls, connected, showForm, form, regions, uploading, previewUrl,
+                    handleFileChange, submitDoll, getPinStyle, focusDoll 
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
